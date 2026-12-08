@@ -1,0 +1,43 @@
+{
+    "model": "RandomForestRegressor",
+    "target": "modal_price",
+    "features": [
+        "commodity",
+        "district",
+        "market",
+        "variety",
+        "grade",
+        "year",
+        "month",
+        "day_of_year"
+    ],
+    "training_period": "2022-2024",
+    "validation_period": "2025",
+    "final_model_training_period": "2022-2025",
+    "test_period": "2026 through available data",
+    "training_records": 77147,
+    "validation_records": 12620,
+    "final_training_records": 89767,
+    "test_records": 1879,
+    "validation_metrics": {
+        "MAE": 917.6778404875075,
+        "RMSE": 1238.207886273611,
+        "R2": -0.2832849208523085,
+        "SMAPE_percent": 40.07038470009781
+    },
+    "validation_baseline": {
+        "MAE": 627.1902535657687,
+        "RMSE": 843.6784041819743
+    },
+    "test_metrics": {
+        "MAE": 755.8603160087254,
+        "RMSE": 1016.8931820255482,
+        "R2": 0.3911284199807551,
+        "SMAPE_percent": 38.94434749580126
+    },
+    "test_baseline": {
+        "MAE": 655.1905268759979,
+        "RMSE": 898.011150900754
+    },
+    "price_unit": "Original source unit; not converted"
+}

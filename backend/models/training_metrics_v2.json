@@ -1,0 +1,71 @@
+{
+    "model": "RandomForestRegressor with historical lag features",
+    "features": [
+        "commodity",
+        "district",
+        "market",
+        "variety",
+        "grade",
+        "year",
+        "month",
+        "day_of_year",
+        "lag_1",
+        "rolling_mean_7",
+        "rolling_mean_30",
+        "rolling_std_7",
+        "days_since_previous"
+    ],
+    "target": "modal_price",
+    "validation_period": "2025",
+    "test_period": "2026 available observations",
+    "validation_records": 12620,
+    "test_records": 1879,
+    "validation_model": {
+        "MAE": 266.1137809181795,
+        "RMSE": 447.70165971875974,
+        "R2": 0.832230361611805,
+        "SMAPE": 13.605738185238604
+    },
+    "validation_baselines": {
+        "crop_median": {
+            "MAE": 627.1902535657687,
+            "RMSE": 843.6784041819743,
+            "R2": 0.4042146435342413,
+            "SMAPE": 32.365749441916286
+        },
+        "last_observed_price": {
+            "MAE": 241.33415213946117,
+            "RMSE": 483.93104387897455,
+            "R2": 0.8039788534526513,
+            "SMAPE": 12.08117240654534
+        }
+    },
+    "test_model": {
+        "MAE": 336.82900101644793,
+        "RMSE": 520.5948044849918,
+        "R2": 0.8404213850798206,
+        "SMAPE": 17.431468620923464
+    },
+    "test_baselines": {
+        "crop_median": {
+            "MAE": 655.1905268759979,
+            "RMSE": 898.011150900754,
+            "R2": 0.5251696271688666,
+            "SMAPE": 34.094942455258526
+        },
+        "last_observed_price": {
+            "MAE": 305.3592336349122,
+            "RMSE": 519.7037709884003,
+            "R2": 0.8409671769554354,
+            "SMAPE": 15.58826157559722
+        }
+    },
+    "test_crop_mae": {
+        "Brinjal": 305.13691495474967,
+        "Green Chilli": 571.2829931495003,
+        "Onion": 228.03688453718854,
+        "Potato": 224.31804840175752,
+        "Tomato": 322.16074946748165
+    },
+    "note": "Rolling evaluation uses only earlier observed market prices. Original source price unit retained."
+}
