@@ -1,0 +1,172 @@
+/* New role pages use AgriFair's existing palette and type scale. */
+.account-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 480px); gap: 48px; align-items: start; }
+.account-card { background: var(--paper); border: 1px solid var(--line); padding: clamp(22px, 4vw, 38px); }
+.account-role-switch, .account-mode { display: flex; gap: 8px; margin-bottom: 18px; }
+.account-role-switch button, .account-mode button, .role-row-actions button, .role-list-row > button { border: 1px solid var(--line); background: transparent; color: var(--forest); padding: 9px 13px; }
+.account-role-switch button.selected, .account-mode button.selected { background: var(--forest); color: var(--paper); }
+.account-selection-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.account-selected-label { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .1em; }
+.account-role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
+.account-role-card { position: relative; min-height: 142px; display: grid; grid-template-columns: 42px minmax(0, 1fr) 22px; align-items: start; gap: 12px; padding: 17px 14px; border: 1px solid var(--line); background: var(--cream); color: var(--ink); text-align: left; cursor: pointer; transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease; }
+.account-role-card:hover { border-color: var(--green); background: var(--paper); box-shadow: 0 6px 16px rgb(33 69 46 / 9%); transform: translateY(-1px); }
+.account-role-card:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
+.account-role-card.is-selected { border: 2px solid var(--forest); background: #f2f3e8; box-shadow: 0 7px 18px rgb(33 69 46 / 12%); padding: 16px 13px; }
+.account-role-card:disabled { cursor: wait; opacity: .76; transform: none; }
+.account-role-icon { width: 42px; height: 42px; display: grid; place-items: center; background: var(--yellow-light); color: var(--forest); }
+.account-role-card.is-selected .account-role-icon { background: var(--forest); color: var(--paper); }
+.account-role-copy { display: grid; gap: 7px; padding-top: 2px; }
+.account-role-copy strong { color: var(--forest-dark); font-size: 15px; }
+.account-role-copy > span { color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.5; }
+.account-role-check { width: 21px; height: 21px; display: grid; place-items: center; border: 1px solid #b8bead; border-radius: 50%; color: white; }
+.account-role-card.is-selected .account-role-check { border-color: var(--forest); background: var(--forest); }
+.role-form { display: grid; gap: 15px; }
+.role-form label, .role-modal label { display: grid; gap: 7px; color: var(--forest); font-size: 13px; font-weight: 700; }
+.role-form input, .role-form select, .role-form textarea, .role-modal input, .role-modal textarea, .marketplace-toolbar > input, .marketplace-toolbar > select, .role-list-row input { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.role-form textarea { min-height: 92px; resize: vertical; }
+.role-form .yellow-button, .product-card-content .yellow-button, .role-modal .yellow-button { border: 0; padding: 14px 18px; background: var(--yellow); color: var(--forest-dark); font-weight: 800; letter-spacing: .04em; }
+.account-header-button { border: 0; background: transparent; color: var(--forest); font-weight: 700; padding: 10px; }
+.role-error { padding: 12px 15px; color: #8b2d24; background: #fff0e9; border-left: 3px solid #b84e3f; }
+.price-options-message { margin: -3px 0 14px; padding: 10px 13px; border-left: 3px solid var(--yellow); background: var(--paper); color: var(--muted); font-size: 12px; line-height: 1.55; }
+.role-notice { padding: 12px 15px; color: var(--forest); background: var(--yellow-light); }
+.marketplace-toolbar { display: grid; grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(130px, 1fr)); gap: 12px; margin: 25px 0; }
+.role-product-image { display: grid; place-items: center; width: 100%; aspect-ratio: 1.4; border: 0; background: #ebe9da; overflow: hidden; font-size: 48px; }
+.role-product-image img { width: 100%; height: 100%; object-fit: cover; }
+.role-product-fallback { width: 100%; height: 100%; place-items: center; font-size: 48px; }
+.role-product-fallback[hidden] { display: none; }
+.farm-scene-loading { width: 100%; min-height: 360px; }
+.farm-profile-editor { margin: 34px 0 42px; padding: clamp(20px, 3vw, 32px); border: 1px solid var(--line); background: var(--paper); }
+.farm-editor-heading, .farm-discovery-heading, .farm-products-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
+.farm-editor-heading h2, .farm-discovery-heading h2 { margin: 7px 0 0; color: var(--forest-dark); }
+.farm-editor-heading p, .farm-discovery-heading p { max-width: 350px; margin: 0; color: var(--muted); }
+.farm-editor-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.farm-field-hint { color: var(--muted); font-size: 11px; font-weight: 500; }
+.farm-photo-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 220px); gap: 18px; align-items: center; }
+.farm-cover-preview, .farm-editor-gallery > div { display: grid; gap: 8px; }
+.farm-cover-preview img, .farm-editor-gallery img { width: 100%; height: 120px; object-fit: cover; background: var(--cream); }
+.farm-cover-preview button, .farm-editor-gallery button { justify-self: start; border: 1px solid var(--line); padding: 7px 10px; background: transparent; color: var(--forest); }
+.farm-editor-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.farm-discovery { margin: 58px 0 20px; padding-top: 32px; border-top: 1px solid var(--line); }
+.farm-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 18px; }
+.farm-card { overflow: hidden; border: 1px solid var(--line); background: var(--paper); }
+.farm-card-image, .farm-detail-cover { display: grid; place-items: center; aspect-ratio: 1.6; overflow: hidden; background: #ebe9da; font-size: 48px; }
+.farm-card-image img, .farm-detail-cover img { width: 100%; height: 100%; object-fit: cover; }
+.farm-card-content { display: grid; align-content: start; gap: 10px; padding: 18px; }
+.farm-card-content h3, .farm-card-content p { margin: 0; }
+.farm-card-content > p { color: var(--muted); }
+.farm-card-farmer { color: var(--forest) !important; font-weight: 700; }
+.farm-crop-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.farm-crop-list span { padding: 5px 9px; background: var(--cream); color: var(--forest); font-size: 11px; }
+.farm-card-content .yellow-button { justify-self: start; margin-top: 5px; border: 0; padding: 12px 15px; background: var(--yellow); color: var(--forest-dark); font-weight: 800; }
+.farm-empty { padding: 26px; border: 1px solid var(--line); background: var(--paper); color: var(--muted); }
+.farm-empty h3 { margin-top: 0; color: var(--forest); }
+.farm-back-button { margin-bottom: 18px; border: 1px solid var(--line); padding: 10px 14px; background: var(--paper); color: var(--forest); }
+.farm-detail-header { display: grid; grid-template-columns: minmax(240px, .85fr) minmax(0, 1.15fr); gap: 28px; align-items: center; padding: 22px; background: var(--paper); }
+.farm-detail-cover { aspect-ratio: 1.35; }
+.farm-detail-header p { color: var(--muted); line-height: 1.6; }
+.farm-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 18px 0 34px; }
+.farm-gallery img { width: 100%; height: 160px; object-fit: cover; background: var(--cream); }
+.farm-products-heading { margin-top: 36px; align-items: center; }
+.farm-products-heading h3 { margin: 0; color: var(--forest); }
+.farm-products-heading span { color: var(--muted); font-size: 12px; }
+.product-card-content { display: grid; gap: 10px; padding: 18px; }
+.product-card-content h3, .product-card-content p { margin: 0; }
+.role-modal-backdrop { position: fixed; inset: 0; z-index: 20; background: #142d20aa; display: grid; place-items: center; padding: 20px; }
+.role-modal { position: relative; width: min(100%, 520px); display: grid; gap: 16px; background: var(--paper); padding: 34px; }
+.role-modal-close { position: absolute; top: 10px; right: 12px; border: 0; background: transparent; font-size: 28px; }
+.role-columns { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(280px, .8fr); gap: 28px; align-items: start; }
+.role-stats { margin: 24px 0 36px; }
+.role-list-row, .role-order-card { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin: 12px 0; padding: 18px; background: var(--paper); border: 1px solid var(--line); }
+.role-list-row p, .role-order-card p { margin: 6px 0; color: var(--muted); }
+.role-list-image { display: block; width: 72px; height: 60px; margin-bottom: 10px; object-fit: cover; background: var(--cream); }
+.role-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.role-order-card > div:first-child { display: grid; gap: 8px; }
+.buyer-orders { margin-top: 40px; }
+@media (max-width: 760px) {
+  .account-page, .role-columns { grid-template-columns: 1fr; gap: 24px; }
+  .marketplace-toolbar { grid-template-columns: 1fr 1fr; }
+  .marketplace-toolbar .marketplace-search { grid-column: 1 / -1; }
+  .role-list-row, .role-order-card { align-items: flex-start; flex-direction: column; }
+  .farm-detail-header { grid-template-columns: 1fr; gap: 18px; }
+  .farm-discovery-heading, .farm-editor-heading { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 560px) {
+  .account-role-grid { grid-template-columns: 1fr; }
+  .account-role-card { min-height: 112px; }
+  .farm-editor-fields, .farm-photo-controls { grid-template-columns: 1fr; }
+  .farm-detail-header { padding: 16px; }
+  .farm-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 440px) {
+  .marketplace-toolbar { grid-template-columns: 1fr; }
+  .marketplace-toolbar .marketplace-search { grid-column: auto; }
+  .account-header-button { padding: 7px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-role-card { transition: none; }
+}
+
+/* Farmer listings and the buyer market use the live marketplace records. */
+.farmer-summary-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.farmer-summary-stats .stat-card { min-height: 118px; }
+.farmer-listing-layout { grid-template-columns: minmax(320px, .92fr) minmax(0, 1.08fr); gap: 24px; }
+.farmer-product-editor { align-self: start; }
+.farmer-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.farmer-panel-heading h2 { margin: 5px 0 0; color: var(--forest-dark); }
+.farmer-panel-intro { margin: 10px 0 22px; color: var(--muted); line-height: 1.55; }
+.product-upload-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.product-upload-fields .product-field-wide { grid-column: 1 / -1; }
+.product-upload-fields input, .product-upload-fields select, .product-upload-fields textarea { border-radius: 3px; }
+.product-upload-fields .product-photo-upload { padding: 15px; border: 1px dashed #b8bead; background: var(--cream); }
+.upload-file-name { color: var(--forest); font-weight: 700; overflow-wrap: anywhere; }
+.farmer-product-editor .yellow-button { min-height: 48px; }
+.farmer-listing-layout > div:last-child > h2 { margin: 6px 0 18px; color: var(--forest-dark); }
+.farmer-listing-layout .role-list-row { align-items: center; }
+.farmer-listing-layout .role-list-row > div:first-child { min-width: 0; }
+.farmer-listing-layout .role-list-row p { line-height: 1.45; }
+.role-marketplace-toolbar { grid-template-columns: minmax(220px, 1fr) minmax(160px, 220px); align-items: center; }
+.role-marketplace-toolbar .marketplace-count-line { grid-column: 1 / -1; margin: 2px 0 0; }
+.buyer-cart-page .cart-checkout-layout { grid-template-columns: minmax(0, 1.3fr) minmax(290px, .7fr); gap: 26px; }
+.cart-summary-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.cart-summary-heading h2 { margin: 5px 0 0; color: var(--forest-dark); }
+.buyer-cart-item { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 17px; align-items: center; margin: 12px 0; padding: 15px; border: 1px solid var(--line); background: var(--paper); }
+.buyer-cart-thumb { display: grid; place-items: center; width: 112px; aspect-ratio: 1.15; overflow: hidden; background: var(--cream); color: var(--forest); font-size: 32px; }
+.buyer-cart-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.buyer-cart-copy { min-width: 0; }
+.buyer-cart-copy h3 { margin: 5px 0; color: var(--forest-dark); }
+.buyer-cart-copy p { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.buyer-cart-copy label { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 7px; color: var(--forest); font-size: 12px; font-weight: 700; }
+.buyer-cart-copy label span { color: var(--muted); font-weight: 500; }
+.buyer-cart-copy input { grid-column: 1 / -1; width: 116px; min-height: 38px; padding: 7px 9px; border: 1px solid var(--line); background: white; }
+.buyer-cart-line-price { display: grid; justify-items: end; gap: 6px; white-space: nowrap; }
+.buyer-cart-line-price span { color: var(--muted); font-size: 11px; }
+.buyer-cart-line-price strong { color: var(--forest-dark); font-size: 17px; }
+.buyer-cart-line-price button { border: 0; padding: 5px 0; background: transparent; color: #8b2d24; font-size: 12px; }
+.cart-order-summary { position: sticky; top: 96px; }
+.cart-order-summary h2 { margin: 0 0 4px; color: var(--forest-dark); }
+.cart-order-summary .cart-subtotal-row { display: flex; justify-content: space-between; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); color: var(--forest); }
+.cart-order-summary .cart-subtotal-row strong { color: var(--forest-dark); font-size: 20px; }
+.cart-order-summary .yellow-button { min-height: 48px; }
+.fairness-comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 22px 0 24px; }
+.fairness-comparison > div { display: grid; align-content: start; gap: 7px; min-width: 0; padding: 15px 12px; border: 1px solid #d8ddca; background: rgb(255 253 245 / 65%); }
+.fairness-comparison > .fairness-reference { border-color: var(--forest); background: #f7efcf; }
+.fairness-comparison span { color: var(--muted); font-size: 11px; font-weight: 700; line-height: 1.35; }
+.fairness-comparison strong { color: var(--forest-dark); font-size: clamp(15px, 2vw, 22px); overflow-wrap: anywhere; }
+.fairness-comparison small { color: var(--muted); font-size: 10px; }
+@media (max-width: 900px) {
+  .farmer-listing-layout, .buyer-cart-page .cart-checkout-layout { grid-template-columns: 1fr; }
+  .cart-order-summary { position: static; }
+}
+@media (max-width: 760px) {
+  .farmer-summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .role-marketplace-toolbar { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 560px) {
+  .product-upload-fields { grid-template-columns: 1fr; }
+  .product-upload-fields .product-field-wide { grid-column: auto; }
+  .farmer-listing-layout .role-list-row { align-items: flex-start; }
+  .buyer-cart-item { grid-template-columns: 76px minmax(0, 1fr); gap: 12px; }
+  .buyer-cart-thumb { width: 76px; }
+  .buyer-cart-line-price { grid-column: 2; justify-items: start; }
+  .cart-summary-heading { align-items: flex-start; flex-direction: column; }
+  .fairness-comparison { grid-template-columns: 1fr; }
+}

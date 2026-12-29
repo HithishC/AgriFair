@@ -212,6 +212,3 @@ export default function FarmScene() {
     </div>
   );
 }
-
-useGLTF.preload('/models/vegetables.glb');
-useGLTF.preload('/models/fruits.glb');

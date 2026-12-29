@@ -1,5 +1,5 @@
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sprout,
   ShoppingBasket,
@@ -29,13 +29,16 @@ import {
 import {
   checkPriceFairness,
   getMlOptions,
-  getHistoricalPrediction
+  getHistoricalPrediction,
+  getCurrentUser,
+  logoutAccount,
+  getCart,
+  addCartItem
 } from './services/api';
+import { AccountPage, MarketplacePage, FarmerPage, BuyerCartPage, BuyerOrdersPage } from './RolePages.jsx';
 
-import FarmScene from './FarmScene.jsx';
-import {
-  CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis
-} from 'recharts';
+const FarmScene = lazy(() => import('./FarmScene.jsx'));
+const HistoricalPriceChart = lazy(() => import('./HistoricalPriceChart.jsx'));
 
 const demoProducts = [
   {
@@ -135,14 +138,6 @@ const navigationItems = [
   'Farmer Dashboard'
 ];
 
-const SUPPORTED_CROPS = [
-  'Tomato',
-  'Brinjal',
-  'Green Chilli',
-  'Onion',
-  'Potato'
-];
-
 const CROP_ALIASES = {
   tomato: 'Tomato',
   tomatoes: 'Tomato',
@@ -196,7 +191,15 @@ const normalizeCrop = (value) => {
 
 function App() {
   const [page, setPage] = useState('Home');
+  const [farmSceneReady, setFarmSceneReady] = useState(false);
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authRole, setAuthRole] = useState('buyer');
+  const [authMode, setAuthMode] = useState('login');
+  const [cartVersion, setCartVersion] = useState(0);
+  const [serverCartCount, setServerCartCount] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const authCheckGeneration = useRef(0);
 
   const [cart, setCart] = useState([]);
   const [price, setPrice] = useState('');
@@ -229,27 +232,101 @@ function App() {
     address: ''
   });
 
+  // Let the hero copy and page shell paint before fetching the large 3D scene.
+  useEffect(() => {
+    const generation = ++authCheckGeneration.current;
+    let active = true;
+    getCurrentUser().then((data) => {
+      if (!active || authCheckGeneration.current !== generation) return;
+      setUser(data.user);
+      setPage(data.user.role === 'farmer' ? 'Farmer Dashboard' : 'Marketplace');
+    }).catch(() => {
+      if (active && authCheckGeneration.current === generation) setUser(null);
+    }).finally(() => {
+      if (active && authCheckGeneration.current === generation) setAuthReady(true);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const acceptLogin = (account, destination) => {
+    authCheckGeneration.current += 1;
+    setUser(account);
+    setAuthReady(true);
+    setPage(destination);
+    setCartVersion((version) => version + 1);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logoutAccount();
+      authCheckGeneration.current += 1;
+      setUser(null);
+      setAuthReady(true);
+      setPage('Home');
+      setServerCartCount(0);
+    } catch (err) {
+      window.alert(`Unable to sign out. Please try again. ${err.message}`);
+    }
+  };
+
+  useEffect(() => {
+    if (!user) return undefined;
+    const expireSession = () => {
+      authCheckGeneration.current += 1;
+      setUser(null);
+      setAuthReady(true);
+      setAuthRole('buyer');
+      setAuthMode('login');
+      setPage('Account');
+      setServerCartCount(0);
+    };
+    window.addEventListener('agrifair:session-expired', expireSession);
+    return () => window.removeEventListener('agrifair:session-expired', expireSession);
+  }, [user]);
+  useEffect(() => {
+    if (user?.role !== 'buyer') { setServerCartCount(0); return; }
+    let active = true;
+    getCart().then((data) => { if (active) setServerCartCount((data.items || []).reduce((sum, item) => sum + Number(item.quantity_kg), 0)); }).catch(() => { if (active) setServerCartCount(0); });
+    return () => { active = false; };
+  }, [user, cartVersion]);
+
   // Load cascading ML dropdown options whenever a parent selection changes.
   useEffect(() => {
+    if (user?.role !== 'farmer') {
+      setMlOptions(emptyMlOptions);
+      setOptionsLoading(false);
+      setOptionsError('');
+      return undefined;
+    }
+
     let active = true;
 
     async function loadOptions() {
       setOptionsLoading(true);
       setOptionsError('');
+      setMlOptions((current) => ({
+        ...current,
+        districts: [],
+        markets: [],
+        varieties: [],
+        grades: []
+      }));
 
       try {
         const data = await getMlOptions(
           crop || undefined,
           district || undefined,
           market || undefined,
-          variety || undefined
+          variety || undefined,
+          undefined,
+          predictionMode === 'historical'
         );
 
         if (!active) return;
 
         const crops = Array.isArray(data?.supported_crops)
           ? data.supported_crops
-          : SUPPORTED_CROPS;
+          : [];
 
         setMlOptions({
           supported_crops: crops,
@@ -283,7 +360,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [crop, district, market, variety]);
+  }, [crop, district, market, variety, predictionMode, user]);
 
   useEffect(() => {
     if (recentlyAdded === null) return undefined;
@@ -296,7 +373,7 @@ function App() {
     return () => window.clearTimeout(timeoutId);
   }, [recentlyAdded]);
 
-  const cartCount = cart.reduce(
+  const cartCount = user?.role === 'buyer' ? serverCartCount : cart.reduce(
     (total, item) => total + item.quantity,
     0
   );
@@ -307,10 +384,30 @@ function App() {
   );
 
   const navigate = (destination) => {
-    setPage(destination);
+    let nextDestination = destination;
+    if (['Price Fairness', 'Farmer Dashboard'].includes(destination) && user?.role !== 'farmer') {
+      if (user?.role === 'buyer') {
+        nextDestination = 'Marketplace';
+      } else {
+        setAuthRole('farmer');
+        setAuthMode('login');
+        nextDestination = 'Account';
+      }
+    }
+    setPage(nextDestination);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    if (user?.role === 'buyer' && ['Price Fairness', 'Farmer Dashboard'].includes(page)) {
+      setPage('Marketplace');
+    } else if (authReady && !user && page === 'Price Fairness') {
+      setAuthRole('farmer');
+      setAuthMode('login');
+      setPage('Account');
+    }
+  }, [page, user, authReady]);
 
   const openMarketplace = () => {
     setSearch('');
@@ -319,6 +416,23 @@ function App() {
   };
 
   const addToCart = (product) => {
+    if (!user) {
+      setAuthRole('buyer');
+      setAuthMode('login');
+      navigate('Account');
+      return;
+    }
+    if (user.role !== 'buyer') return;
+    if (!product.farmer_id) {
+      openMarketplace();
+      return;
+    }
+    if (product.id && !String(product.id).startsWith('demo-')) {
+      addCartItem(product.id, 1)
+        .then(() => setCartVersion((version) => version + 1))
+        .catch((err) => window.alert(err.message));
+      return;
+    }
     setCart((current) => {
       const existing = current.find(
         (item) => item.id === product.id
@@ -375,16 +489,8 @@ const runCheck = async (event) => {
   const cleanLocation = location.trim();
   const listedPrice = Number(price);
 
-  const supportedCrops = [
-    'Tomato',
-    'Brinjal',
-    'Green Chilli',
-    'Onion',
-    'Potato'
-  ];
-
-  if (!supportedCrops.includes(cleanCrop)) {
-    setError('Please select one of the five supported crops.');
+  if (!mlOptions.supported_crops.includes(cleanCrop)) {
+    setError('This crop does not have sufficiently recent mandi data for a live fairness check.');
     return;
   }
 
@@ -434,7 +540,7 @@ const runCheck = async (event) => {
   const cleanCrop = normalizeCrop(crop);
 
   if (
-    !SUPPORTED_CROPS.includes(cleanCrop) ||
+    !mlOptions.supported_crops.includes(cleanCrop) ||
     !district ||
     !market ||
     !variety ||
@@ -489,6 +595,19 @@ const resetPriceCheck = () => {
     setError('');
   };
 
+  const switchPredictionMode = (nextMode) => {
+    if (nextMode === predictionMode) return;
+    setPredictionMode(nextMode);
+    setCrop('');
+    setDistrict('');
+    setMarket('');
+    setVariety('');
+    setGrade('');
+    setMlOptions(emptyMlOptions);
+    setResult(null);
+    setError('');
+  };
+
   const selectExampleCrop = (item) => {
     setCrop(item);
     setDistrict('');
@@ -517,8 +636,13 @@ const resetPriceCheck = () => {
     });
   }, [search, category]);
 
+  const roleNavigation = user?.role === 'farmer'
+    ? ['Home', 'Marketplace', 'Price Fairness', 'Farmer Dashboard']
+    : user?.role === 'buyer'
+      ? ['Home', 'Marketplace', 'My Orders']
+      : ['Home', 'Marketplace'];
   const renderNavigation = () => (
-    navigationItems.map((item) => (
+    roleNavigation.map((item) => (
       <button
         key={item}
         className={page === item ? 'active' : ''}
@@ -553,15 +677,19 @@ const resetPriceCheck = () => {
         </nav>
 
         <div className="header-actions">
-          <button
+          {user?.role !== 'farmer' && <button
             className="cart-nav"
-            onClick={() => navigate('Cart')}
+            onClick={() => {
+              if (!user) { setAuthRole('buyer'); setAuthMode('login'); navigate('Account'); }
+              else navigate('Cart');
+            }}
             aria-label={`Shopping cart with ${cartCount} items`}
           >
             <ShoppingBasket size={18} />
             <span>Basket</span>
             <b>{cartCount}</b>
-          </button>
+          </button>}
+          {user ? <button className="account-header-button" onClick={handleLogout}>Sign out</button> : <button className="account-header-button" onClick={() => { setAuthRole('buyer'); setAuthMode('login'); navigate('Account'); }}>Sign in</button>}
 
           <button
             className="mobile-menu-button"
@@ -616,8 +744,14 @@ const resetPriceCheck = () => {
                   <strong>Freshness has<br />a starting point.</strong>
                 </div>
 
-                <div className="hero-image-main">
-                  <FarmScene />
+                <div className="hero-image-main" onPointerEnter={() => setFarmSceneReady(true)}>
+                  {farmSceneReady ? (
+                    <Suspense fallback={<div className="farm-scene-loading" aria-label="Loading farm scene" />}>
+                      <FarmScene />
+                    </Suspense>
+                  ) : (
+                    <div className="farm-scene-loading" aria-label="Loading farm scene" />
+                  )}
                 </div>
 
                 <div className="hero-sticker">
@@ -675,9 +809,9 @@ const resetPriceCheck = () => {
                     buyers and helping buyers understand the value
                     behind every harvest.
                   </p>
-                  <button className="dark-link" onClick={() => navigate('Price Fairness')}>
+                  {authReady && user?.role !== 'buyer' && <button className="dark-link" onClick={() => navigate('Price Fairness')}>
                     DISCOVER PRICE FAIRNESS <ArrowUpRight size={16} />
-                  </button>
+                  </button>}
                 </div>
               </div>
 
@@ -753,7 +887,7 @@ const resetPriceCheck = () => {
               </div>
             </section>
 
-            <section className="fairness-feature">
+            {authReady && user?.role !== 'buyer' && <section className="fairness-feature">
               <div className="fairness-feature-image">
                 <img
                   src="https://images.unsplash.com/photo-1542838132-92c53300491e?w=1200"
@@ -785,7 +919,7 @@ const resetPriceCheck = () => {
                   <span>TRANSPARENCY IS GOOD FOR EVERYONE.</span>
                 </div>
               </div>
-            </section>
+            </section>}
 
             <section className="steps-section">
               <div className="section-kicker">
@@ -802,12 +936,17 @@ const resetPriceCheck = () => {
                   title="Find your produce"
                   description="Explore produce listed by farmers and local sellers."
                 />
-                <Step
+                {user?.role === 'buyer' ? <Step
+                  number="02"
+                  icon={<ShoppingBasket size={25} />}
+                  title="Build your basket"
+                  description="Choose fresh produce and place your order directly with farmers."
+                /> : authReady && <Step
                   number="02"
                   icon={<BarChart3 size={25} />}
                   title="Know the price"
                   description="Use price intelligence to understand the value of a crop."
-                />
+                />}
                 <Step
                   number="03"
                   icon={<HeartHandshake size={25} />}
@@ -836,7 +975,10 @@ const resetPriceCheck = () => {
           </>
         )}
 
-        {page === 'Marketplace' && (
+        {authReady && page === 'Account' && <AccountPage role={authRole} onRole={setAuthRole} mode={authMode} onMode={setAuthMode} onLogin={(account) => acceptLogin(account, account.role === 'farmer' ? 'Farmer Dashboard' : 'Marketplace')} onCancel={() => navigate('Marketplace')} />}
+
+        {page === 'Marketplace' && <MarketplacePage user={user} onNeedBuyer={() => { setAuthRole('buyer'); setAuthMode('login'); navigate('Account'); }} onCartChanged={() => setCartVersion((v) => v + 1)} />}
+        {page === 'Marketplace' && false && (
           <section className="inner-page marketplace-page">
             <div className="inner-page-intro">
               <span className="section-kicker">07 / THE AGRIFAIR MARKET</span>
@@ -925,7 +1067,7 @@ const resetPriceCheck = () => {
           </section>
         )}
 
-        {page === 'Price Fairness' && (
+        {page === 'Price Fairness' && user?.role === 'farmer' && (
           <section className="inner-page price-page">
             <div className="inner-page-intro price-intro">
               <span className="section-kicker">08 / PRICE TRANSPARENCY</span>
@@ -974,11 +1116,7 @@ const resetPriceCheck = () => {
                     type="button"
                     className={predictionMode === 'live' ? 'quick-pick active' : 'quick-pick'}
                     aria-pressed={predictionMode === 'live'}
-                    onClick={() => {
-                      setPredictionMode('live');
-                      setResult(null);
-                      setError('');
-                    }}
+                    onClick={() => switchPredictionMode('live')}
                   >
                     Live Fairness Check
                   </button>
@@ -986,11 +1124,7 @@ const resetPriceCheck = () => {
                     type="button"
                     className={predictionMode === 'historical' ? 'quick-pick active' : 'quick-pick'}
                     aria-pressed={predictionMode === 'historical'}
-                    onClick={() => {
-                      setPredictionMode('historical');
-                      setResult(null);
-                      setError('');
-                    }}
+                    onClick={() => switchPredictionMode('historical')}
                   >
                     Historical Prediction
                   </button>
@@ -1000,7 +1134,7 @@ const resetPriceCheck = () => {
                 <div className="price-quick-picks">
                   <span>TRY AN EXAMPLE</span>
                   <div>
-                    {SUPPORTED_CROPS.map((item) => (
+                    {mlOptions.supported_crops.map((item) => (
                       <button
                         type="button"
                         key={item}
@@ -1019,19 +1153,24 @@ const resetPriceCheck = () => {
                     value={crop}
                     onChange={(event) => selectExampleCrop(event.target.value)}
                     required
-                    disabled={optionsLoading && mlOptions.supported_crops.length === 0}
+                    disabled={optionsLoading || mlOptions.supported_crops.length === 0}
                   >
                     <option value="">
-                      {optionsLoading ? 'Loading crops...' : 'Select crop'}
+                      {optionsLoading ? 'Loading crops...' : mlOptions.supported_crops.length ? 'Select crop' : 'No eligible crop data'}
                     </option>
-                    {(mlOptions.supported_crops.length
-                      ? mlOptions.supported_crops
-                      : SUPPORTED_CROPS
-                    ).map((item) => (
+                    {mlOptions.supported_crops.map((item) => (
                       <option key={item} value={item}>{item}</option>
                     ))}
                   </select>
                 </label>
+
+                {!optionsLoading && !mlOptions.supported_crops.length && (
+                  <p className="price-options-message" role="status">
+                    {optionsError || (predictionMode === 'live'
+                      ? 'Recent mandi data is unavailable for a price check. Please try again when newer market observations are available.'
+                      : 'No historical mandi observations are available for a prediction.')}
+                  </p>
+                )}
 
                 <label>
                   <span>District</span>
@@ -1055,6 +1194,14 @@ const resetPriceCheck = () => {
                   </select>
                 </label>
 
+                {!optionsLoading && crop && !mlOptions.districts.length && (
+                  <p className="price-options-message" role="status">
+                    {optionsError || (predictionMode === 'live'
+                      ? 'No recent mandi data is available for this crop.'
+                      : 'No historical market combinations are available for this crop.')}
+                  </p>
+                )}
+
                 <label>
                   <span>Market / APMC</span>
                   <select
@@ -1076,6 +1223,12 @@ const resetPriceCheck = () => {
                   </select>
                 </label>
 
+                {!optionsLoading && district && !mlOptions.markets.length && (
+                  <p className="price-options-message" role="status">
+                    {optionsError || 'No eligible market options are available for this crop and district.'}
+                  </p>
+                )}
+
                 <label>
                   <span>Variety</span>
                   <select
@@ -1096,6 +1249,12 @@ const resetPriceCheck = () => {
                   </select>
                 </label>
 
+                {!optionsLoading && market && !mlOptions.varieties.length && (
+                  <p className="price-options-message" role="status">
+                    {optionsError || 'No eligible variety options are available for this market.'}
+                  </p>
+                )}
+
                 <label>
                   <span>Grade</span>
                   <select
@@ -1114,6 +1273,12 @@ const resetPriceCheck = () => {
                     ))}
                   </select>
                 </label>
+
+                {!optionsLoading && variety && !mlOptions.grades.length && (
+                  <p className="price-options-message" role="status">
+                    {optionsError || 'No eligible grade options are available for this selection.'}
+                  </p>
+                )}
 
                 {predictionMode === 'live' ? (
                   <>
@@ -1246,7 +1411,10 @@ const resetPriceCheck = () => {
           </section>
         )}
 
-        {page === 'Farmer Dashboard' && (
+        {page === 'Farmer Dashboard' && user?.role === 'farmer' && <FarmerPage user={user} />}
+        {authReady && page === 'Farmer Dashboard' && !user && <AccountPage role="farmer" onRole={setAuthRole} mode={authMode} onMode={setAuthMode} onLogin={(account) => acceptLogin(account, 'Farmer Dashboard')} onCancel={() => navigate('Home')} />}
+        {page === 'Farmer Dashboard' && user?.role === 'buyer' && <section className="inner-page"><div className="inner-page-intro"><span className="section-kicker">FARMER ACCOUNT</span><h1>Farmer tools<br/><em>are separate.</em></h1><p>Sign out and use a farmer account to manage listings and orders.</p></div></section>}
+        {page === 'Farmer Dashboard' && false && (
           <section className="inner-page dashboard-page">
             <div className="dashboard-heading-row">
               <div className="inner-page-intro">
@@ -1415,7 +1583,13 @@ const resetPriceCheck = () => {
           </section>
         )}
 
-        {page === 'Cart' && (
+        {page === 'Cart' && user?.role === 'buyer' && <BuyerCartPage user={user} cartVersion={cartVersion} onCartChanged={() => setCartVersion((v) => v + 1)} onContinue={openMarketplace} onOrders={() => navigate('My Orders')} />}
+        {authReady && page === 'Cart' && !user && <AccountPage role="buyer" onRole={setAuthRole} mode={authMode} onMode={setAuthMode} onLogin={(account) => acceptLogin(account, 'Cart')} onCancel={() => navigate('Marketplace')} />}
+        {page === 'Cart' && user?.role === 'farmer' && <section className="inner-page"><div className="inner-page-intro"><span className="section-kicker">FARMER ACCOUNT</span><h1>Buyer basket<br/><em>not available.</em></h1><p>Shopping and checkout are available to buyer accounts.</p></div></section>}
+        {page === 'My Orders' && user?.role === 'buyer' && <BuyerOrdersPage />}
+        {authReady && page === 'My Orders' && !user && <AccountPage role="buyer" onRole={setAuthRole} mode={authMode} onMode={setAuthMode} onLogin={(account) => acceptLogin(account, 'My Orders')} onCancel={() => navigate('Home')} />}
+        {page === 'My Orders' && user?.role === 'farmer' && <section className="inner-page"><div className="inner-page-intro"><span className="section-kicker">BUYER ACCOUNT</span><h1>Order history<br/><em>is separate.</em></h1><p>Buyer order history is available after signing in with a buyer account.</p></div></section>}
+        {page === 'Cart' && false && (
           <section className="inner-page checkout-page">
             <div className="inner-page-intro">
               <span className="section-kicker">10 / YOUR AGRIFAIR BASKET</span>
@@ -1601,8 +1775,8 @@ const resetPriceCheck = () => {
             <span>EXPLORE</span>
             <button onClick={() => navigate('Home')}>Home</button>
             <button onClick={openMarketplace}>Marketplace</button>
-            <button onClick={() => navigate('Price Fairness')}>Price Fairness</button>
-            <button onClick={() => navigate('Farmer Dashboard')}>Farmer Dashboard</button>
+            {authReady && user?.role !== 'buyer' && <button onClick={() => navigate('Price Fairness')}>Price Fairness</button>}
+            {user?.role === 'farmer' && <button onClick={() => navigate('Farmer Dashboard')}>Farmer Dashboard</button>}
           </div>
 
           <div className="footer-note">
@@ -1764,6 +1938,12 @@ function PriceResult({ result, onReset }) {
         </div>
       </div>
 
+      {!isUnavailable && result?.prediction_available && <div className="fairness-comparison" aria-label="Price comparison">
+        <div><span>Your listed price</span><strong>{formatResultValue(result.listed_price_per_kg)}</strong><small>INR per kg</small></div>
+        <div className="fairness-reference"><span>AgriFair reference</span><strong>{formatResultValue(result.reference_price_per_kg)}</strong><small>INR per kg</small></div>
+        <div><span>Latest mandi observed</span><strong>{formatResultValue(result.latest_observed_price_per_kg)}</strong><small>{result.latest_observation_date || 'INR per kg'}</small></div>
+      </div>}
+
       <div className="result-heading-row">
         <div>
           <span className="form-kicker">PRICE CHECK RESULT</span>
@@ -1878,17 +2058,9 @@ function HistoricalPriceResult({ result, onReset }) {
                 <div><span className="form-kicker">HISTORICAL PRICE SERIES</span><h2>Actual and predicted prices</h2></div>
               </div>
               <div role="img" aria-label="Historical actual and model-predicted mandi prices by date" style={{ width: '100%', height: 300, margin: '12px 0 24px' }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={result.chart_data} margin={{ top: 8, right: 18, left: 8, bottom: 8 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#d9ddcf" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11 }} minTickGap={24} />
-                    <YAxis tick={{ fontSize: 11 }} width={64} tickFormatter={(value) => `INR ${value}`} label={{ value: 'Price (INR/kg)', angle: -90, position: 'insideLeft' }} />
-                    <Tooltip content={<HistoricalChartTooltip />} />
-                    <Legend />
-                    <Line type="monotone" dataKey="actual_price_per_kg" name="Actual mandi price (INR/kg)" stroke="#4d7353" strokeWidth={2} dot={false} connectNulls={false} />
-                    <Line type="monotone" dataKey="predicted_price_per_kg" name="Model prediction (INR/kg)" stroke="#d19a32" strokeWidth={2} dot={false} connectNulls={false} />
-                  </LineChart>
-                </ResponsiveContainer>
+                <Suspense fallback={<div className="historical-chart-loading" aria-label="Loading historical price chart" />}>
+                  <HistoricalPriceChart data={result.chart_data} />
+                </Suspense>
               </div>
             </>
           ) : (
@@ -1919,21 +2091,6 @@ function HistoricalPriceResult({ result, onReset }) {
       <button className="result-reset" onClick={onReset}>
         <RotateCcw size={15} /> CHECK ANOTHER PRICE
       </button>
-    </div>
-  );
-}
-
-function HistoricalChartTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  const point = payload[0].payload;
-  const money = (value) => value == null ? 'Unavailable' : `INR ${Number(value).toFixed(2)}/kg`;
-  return (
-    <div style={{ background: '#fffdf6', border: '1px solid #d9ddcf', padding: '10px 12px', borderRadius: 8 }}>
-      <strong>{label}</strong>
-      <div>Actual: {money(point.actual_price_per_kg)}</div>
-      <div>Actual change: {money(point.actual_change_per_kg)}</div>
-      <div>Predicted: {money(point.predicted_price_per_kg)}</div>
-      <div>Predicted change: {money(point.predicted_change_per_kg)}</div>
     </div>
   );
 }

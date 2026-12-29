@@ -1,7 +1,7 @@
 
 from pathlib import Path
 from functools import lru_cache
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 import json
 
@@ -18,14 +18,6 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 MODEL_PATH = BASE_DIR / "models" / "karnataka_price_model_v2.joblib"
 HISTORY_PATH = BASE_DIR / "data" / "processed" / "karnataka_vegetable_inference_history.csv"
 METRICS_PATH = BASE_DIR / "models" / "training_metrics_v2.json"
-
-SUPPORTED_CROPS = [
-    "Tomato",
-    "Brinjal",
-    "Green Chilli",
-    "Onion",
-    "Potato",
-]
 
 MAX_HISTORY_AGE_DAYS = 30
 # The saved V2 model was fit on observations through the end of 2025.
@@ -105,6 +97,17 @@ def load_model():
         )
 
     return joblib.load(MODEL_PATH)
+
+
+@lru_cache(maxsize=1)
+def get_supported_crops():
+    """Read supported crop categories directly from the saved model encoder."""
+    model = load_model()
+    encoder = model.named_steps["preprocessor"].named_transformers_["categorical"]
+    return sorted(
+        {str(crop) for crop in encoder.categories_[0] if str(crop).strip()},
+        key=str.casefold,
+    )
 
 @lru_cache(maxsize=1)
 def load_history():
@@ -243,7 +246,7 @@ def resolve_market_selection(
 # OPTIONS FOR THE FRONTEND
 # --------------------------------------------------
 
-def get_ml_options(
+def get_historical_ml_options(
     crop=None,
     district=None,
     market=None,
@@ -251,7 +254,7 @@ def get_ml_options(
     grade=None,
 ):
     """
-    Return cascading dropdown options from the inference history.
+    Return cascading dropdown options from the full historical inference data.
 
     Each level is filtered by all selections made before it:
     crop -> district -> market -> variety -> grade.
@@ -263,7 +266,7 @@ def get_ml_options(
     df = load_history()
 
     result = {
-        "supported_crops": SUPPORTED_CROPS,
+        "supported_crops": get_supported_crops(),
         "districts": [],
         "markets": [],
         "varieties": [],
@@ -275,7 +278,7 @@ def get_ml_options(
 
     canonical_crop = find_exact_value(df, "commodity", crop)
 
-    if canonical_crop not in SUPPORTED_CROPS:
+    if canonical_crop not in get_supported_crops():
         return result
 
     filtered = df[df["commodity"] == canonical_crop].copy()
@@ -336,6 +339,140 @@ def get_ml_options(
     # The grade parameter is accepted for a consistent API contract.
     # No further dropdown level currently depends on it.
     return result
+
+
+@lru_cache(maxsize=3)
+def _eligible_live_combinations(as_of_date):
+    """Return exact combinations with fresh, usable observations and predictions."""
+    history = load_history()
+    if history.empty:
+        return ()
+
+    required = GROUP_KEYS + ["arrival_date", "modal_price"]
+    if any(column not in history.columns for column in required):
+        return ()
+
+    minimum_date = as_of_date - timedelta(days=MAX_HISTORY_AGE_DAYS)
+    supported = {crop.casefold() for crop in get_supported_crops()}
+    candidates = []
+    feature_rows = []
+
+    for key, group in history.groupby(GROUP_KEYS, sort=False, dropna=True):
+        combination = tuple(str(value).strip() for value in key)
+        if combination[0].casefold() not in supported:
+            continue
+
+        dates = group["arrival_date"].dt.date
+        modal_prices = pd.to_numeric(group["modal_price"], errors="coerce")
+        valid_price = np.isfinite(modal_prices) & (modal_prices > 0)
+        recent = group[
+            (dates < as_of_date)
+            & (dates >= minimum_date)
+            & valid_price
+        ]
+        if recent.empty:
+            continue
+
+        feature_row, info = build_prediction_features(
+            history=group,
+            crop=combination[0],
+            district=combination[1],
+            market=combination[2],
+            variety=combination[3],
+            grade=combination[4],
+            prediction_date=as_of_date,
+        )
+        if feature_row is None or info is None:
+            continue
+        if info["history_age_days"] > MAX_HISTORY_AGE_DAYS:
+            continue
+        candidates.append(combination)
+        feature_rows.append(feature_row)
+
+    if not feature_rows:
+        return ()
+
+    try:
+        predictions = np.asarray(
+            load_model().predict(pd.concat(feature_rows, ignore_index=True)),
+            dtype=float,
+        )
+    except (ValueError, TypeError, RuntimeError):
+        return ()
+
+    return tuple(
+        combination
+        for combination, prediction in zip(candidates, predictions)
+        if np.isfinite(prediction) and prediction > 0
+    )
+
+
+def _match_option(frame, column, requested):
+    if requested is None or not str(requested).strip():
+        return None
+    selected = str(requested).strip().casefold()
+    for value in frame[column].dropna().unique():
+        if str(value).strip().casefold() == selected:
+            return value
+    return None
+
+
+def get_ml_options(crop=None, district=None, market=None, variety=None, grade=None):
+    """Return options only for exact combinations with fresh live predictions."""
+    as_of_date = today_in_india()
+    combinations = _eligible_live_combinations(as_of_date)
+    columns = GROUP_KEYS
+    eligible = pd.DataFrame(combinations, columns=columns)
+    result = {
+        "supported_crops": [],
+        "districts": [],
+        "markets": [],
+        "varieties": [],
+        "grades": [],
+        "reference_date": as_of_date.isoformat(),
+        "maximum_history_age_days": MAX_HISTORY_AGE_DAYS,
+    }
+
+    if eligible.empty:
+        result["message"] = "No recent mandi data is available for a live price check."
+        return result
+
+    result["supported_crops"] = sorted(
+        eligible["commodity"].dropna().unique().tolist(), key=str.casefold
+    )
+    selections = [
+        ("commodity", crop, "districts"),
+        ("district", district, "markets"),
+        ("market", market, "varieties"),
+        ("variety", variety, "grades"),
+    ]
+    filtered = eligible
+    for column, requested, output_key in selections:
+        if requested is None or not str(requested).strip():
+            break
+        canonical = _match_option(filtered, column, requested)
+        if canonical is None:
+            break
+        filtered = filtered[filtered[column] == canonical]
+        result[output_key] = sorted(
+            filtered[GROUP_KEYS[GROUP_KEYS.index(column) + 1]].dropna().unique().tolist(),
+            key=str.casefold,
+        )
+
+    if grade is not None and str(grade).strip() and not filtered.empty:
+        canonical_grade = _match_option(filtered, "grade", grade)
+        if canonical_grade is None:
+            result["message"] = "No recent mandi data is available for this exact selection."
+    elif crop is not None and not result["districts"]:
+        result["message"] = "No recent mandi data is available for this crop."
+
+    return result
+
+
+def has_live_fairness_selection(crop, district, market, variety, grade):
+    options = get_ml_options(crop, district, market, variety)
+    selected_grade = str(grade or "").strip().casefold()
+    return any(value.casefold() == selected_grade for value in options["grades"])
 
 # --------------------------------------------------
 # HISTORICAL FEATURE GENERATION
@@ -562,14 +699,12 @@ def check_ml_fairness(
         "listed_price_per_kg": round(float(listed_price_per_kg), 2),
     }
 
-    if crop.strip().casefold() not in [
-        item.casefold() for item in SUPPORTED_CROPS
-    ]:
+    supported_crops = get_supported_crops()
+    if crop.strip().casefold() not in [item.casefold() for item in supported_crops]:
         return unavailable(
             "unsupported_crop",
-            "AgriFair's V2 model currently supports Tomato, "
-            "Brinjal, Green Chilli, Onion and Potato only.",
-            supported_crops=SUPPORTED_CROPS,
+            "The saved V2 model does not support this crop.",
+            supported_crops=supported_crops,
             **request_context,
         )
 
@@ -709,14 +844,12 @@ def predict_historical_price(
             model_training_cutoff=MODEL_TRAINING_CUTOFF.isoformat(),
         )
 
-    if crop.strip().casefold() not in [
-        item.casefold() for item in SUPPORTED_CROPS
-    ]:
+    supported_crops = get_supported_crops()
+    if crop.strip().casefold() not in [item.casefold() for item in supported_crops]:
         return unavailable(
             "unsupported_crop",
-            "This model supports Tomato, Brinjal, Green Chilli, "
-            "Onion and Potato only.",
-            supported_crops=SUPPORTED_CROPS,
+            "The saved V2 model does not support this crop.",
+            supported_crops=supported_crops,
         )
 
     required = {
