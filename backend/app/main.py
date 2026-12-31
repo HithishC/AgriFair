@@ -3,7 +3,7 @@ from datetime import date, timedelta
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -14,14 +14,13 @@ from app.services.ml_price_model import (
     PRICE_DIVISOR,
     check_ml_fairness,
     get_supported_crops,
-    get_historical_ml_options,
     get_ml_options,
     has_live_fairness_selection,
     load_history,
-    predict_historical_price,
     today_in_india,
     _eligible_live_combinations,
 )
+from app.services import historical_data
 
 
 @asynccontextmanager
@@ -35,7 +34,7 @@ app = FastAPI(
     version="0.4.0",
     description=(
         "AgriFair API with Random Forest V2 historical mandi "
-        "price analysis and experimental historical prediction."
+        "benchmark-based fair price analysis and recorded historical prices."
     ),
     lifespan=lifespan,
 )
@@ -108,15 +107,6 @@ class FairnessRequest(BaseModel):
     grade: str | None = None
 
 
-class HistoricalPredictionRequest(BaseModel):
-    crop: str = Field(min_length=1, max_length=80)
-    district: str = Field(min_length=1, max_length=100)
-    market: str = Field(min_length=1, max_length=150)
-    variety: str = Field(min_length=1, max_length=100)
-    grade: str = Field(min_length=1, max_length=100)
-    prediction_date: date
-
-
 # --------------------------------------------------
 # ROOT / HEALTH CHECK
 # --------------------------------------------------
@@ -129,8 +119,61 @@ def root():
         "price_model": "Random Forest V2",
         "supported_crops": get_supported_crops(),
         "data_mode": "Historical Karnataka ML dataset",
-        "historical_prediction": True,
+        "historical_prices": True,
     }
+
+
+@app.get("/api/historical/summary")
+def historical_data_summary():
+    try:
+        return historical_data.historical_summary()
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=503, detail=f"Historical data is unavailable: {error}") from error
+
+
+@app.get("/api/historical/options")
+def historical_data_options(crop: str | None = None, district: str | None = None):
+    try:
+        return historical_data.historical_options(crop=crop, district=district)
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=503, detail=f"Historical data is unavailable: {error}") from error
+
+
+@app.get("/api/historical/prices")
+def historical_price_series(
+    crop: str | None = Query(default=None, max_length=100),
+    district: str | None = Query(default=None, max_length=120),
+    market: str | None = Query(default=None, max_length=150),
+    from_date: date | None = None,
+    to_date: date | None = None,
+):
+    if from_date and to_date and from_date > to_date:
+        raise HTTPException(status_code=422, detail="Start date must be on or before end date.")
+    try:
+        return historical_data.historical_prices(
+            crop=crop, district=district, market=market,
+            from_date=from_date, to_date=to_date,
+        )
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=503, detail=f"Historical data is unavailable: {error}") from error
+
+
+@app.post("/api/historical/upload")
+async def upload_historical_prices(
+    file: UploadFile = File(...),
+    price_unit: str = Form(...),
+    farmer=Depends(farmer_user),
+):
+    content = await file.read(historical_data.MAX_UPLOAD_BYTES + 1)
+    try:
+        return historical_data.import_historical_csv(
+            content=content,
+            filename=file.filename or "historical.csv",
+            price_unit=price_unit,
+            uploaded_by=farmer["id"],
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 # --------------------------------------------------
@@ -147,25 +190,6 @@ def ml_options(
     _farmer=Depends(farmer_user),
 ):
     return get_ml_options(
-        crop=crop,
-        district=district,
-        market=market,
-        variety=variety,
-        grade=grade,
-    )
-
-
-@app.get("/api/ml/historical-options")
-def historical_ml_options(
-    crop: str | None = None,
-    district: str | None = None,
-    market: str | None = None,
-    variety: str | None = None,
-    grade: str | None = None,
-    _farmer=Depends(farmer_user),
-):
-    """Historical replay options intentionally use the full inference history."""
-    return get_historical_ml_options(
         crop=crop,
         district=district,
         market=market,
@@ -255,19 +279,3 @@ def fairness_check(payload: FairnessRequest, _farmer=Depends(farmer_user)):
             detail=result.get("message", "A valid price reference is unavailable."),
         )
     return result
-
-
-# --------------------------------------------------
-# EXPERIMENTAL HISTORICAL PREDICTION
-# --------------------------------------------------
-
-@app.post("/api/ml/historical-prediction")
-def historical_prediction(payload: HistoricalPredictionRequest, _farmer=Depends(farmer_user)):
-    return predict_historical_price(
-        crop=payload.crop,
-        district=payload.district,
-        market=payload.market,
-        variety=payload.variety,
-        grade=payload.grade,
-        prediction_date=payload.prediction_date,
-    )

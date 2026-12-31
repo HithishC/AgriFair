@@ -1,4 +1,4 @@
-"""Live fairness options must be fresh and prediction-capable."""
+"""Live fairness options must have fresh usable mandi observations."""
 
 from datetime import date
 
@@ -49,7 +49,7 @@ def fresh_history(monkeypatch):
     service._eligible_live_combinations.cache_clear()
 
 
-def test_live_dropdowns_are_cascading_fresh_and_prediction_capable(fresh_history):
+def test_live_dropdowns_are_cascading_and_fresh(fresh_history):
     root = service.get_ml_options()
     assert root["supported_crops"] == ["Onion", "Tomato"]
 

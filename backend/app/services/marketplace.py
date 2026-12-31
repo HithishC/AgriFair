@@ -29,6 +29,7 @@ def public_user(row):
         "phone": row["phone"],
         "role": row["role"],
         "created_at": row["created_at"],
+        "is_demo": bool(row["is_demo"]),
     }
     if row["role"] == "farmer":
         result["location"] = row["location"]
@@ -108,9 +109,11 @@ def _product(row):
         "id": row["id"],
         "farmer_id": row["farmer_id"],
         "farmer": row["farmer_name"],
+        "farmer_contact": row["farmer_email"] if row["is_demo"] else None,
         "name": row["name"],
         "crop": crop,
         "category": category,
+        "grade": row["grade"] or "",
         "description": row["description"],
         "price": round(row["price_per_kg"], 2),
         "price_per_kg": round(row["price_per_kg"], 2),
@@ -123,11 +126,11 @@ def _product(row):
         "market": row["market"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
-        "is_demo": False,
+        "is_demo": bool(row["is_demo"]),
     }
 
 
-PRODUCT_SELECT = """SELECT p.*, u.name AS farmer_name
+PRODUCT_SELECT = """SELECT p.*, u.name AS farmer_name, u.email AS farmer_email
                      FROM products p
                      JOIN users u ON u.id = p.farmer_id AND u.role = 'farmer'"""
 
@@ -173,6 +176,7 @@ def list_products(*, query=None, category=None, location=None, min_price=None,
     order_by = {
         "price_asc": "p.price_per_kg ASC, p.created_at DESC",
         "price_desc": "p.price_per_kg DESC, p.created_at DESC",
+        "quantity_desc": "p.quantity_kg DESC, p.created_at DESC",
         "oldest": "p.created_at ASC",
         "newest": "p.created_at DESC",
     }.get(sort, "p.created_at DESC")
@@ -202,11 +206,12 @@ def create_product(farmer_id: int, data: dict):
     with transaction(immediate=True) as connection:
         cursor = connection.execute(
             """INSERT INTO products
-               (farmer_id, name, crop, category, description, price_per_kg,
+               (farmer_id, name, crop, category, grade, description, price_per_kg,
                 quantity_kg, image_url, location, market, available, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (farmer_id, data["name"].strip(), data["crop"].strip(),
-             data["category"].strip(), data.get("description", "").strip(),
+             data["category"].strip(), data.get("grade", "").strip(),
+             data.get("description", "").strip(),
              round(float(data["price_per_kg"]), 2), round(float(data["quantity_kg"]), 3),
              data.get("image_url"), data["location"].strip(),
              data.get("market", "").strip(), int(data.get("available", True)), now, now),
@@ -219,13 +224,13 @@ def create_product(farmer_id: int, data: dict):
 
 def update_product(farmer_id: int, product_id: int, changes: dict):
     allowed = {
-        "name", "crop", "category", "description", "price_per_kg",
+        "name", "crop", "category", "grade", "description", "price_per_kg",
         "quantity_kg", "image_url", "location", "market", "available",
     }
     changes = {key: value for key, value in changes.items() if key in allowed}
     if not changes:
         raise MarketplaceError(400, "No product changes were supplied.")
-    for key in ("name", "crop", "category", "description", "location", "market"):
+    for key in ("name", "crop", "category", "grade", "description", "location", "market"):
         if key in changes and isinstance(changes[key], str):
             changes[key] = changes[key].strip()
     if "price_per_kg" in changes:
@@ -263,10 +268,10 @@ def delete_product(farmer_id: int, product_id: int):
 
 def _cart(connection, buyer_id):
     rows = connection.execute(
-        """SELECT c.product_id, c.quantity_kg, p.name, p.crop, p.category,
+        """SELECT c.product_id, c.quantity_kg, p.name, p.crop, p.category, p.grade,
                   p.price_per_kg, p.quantity_kg AS available_quantity_kg,
-                  p.available, p.image_url, p.location, p.market,
-                  u.name AS farmer_name
+                  p.available, p.image_url, p.location, p.market, p.is_demo,
+                  u.name AS farmer_name, u.email AS farmer_email
            FROM cart_items c
            JOIN products p ON p.id = c.product_id
            JOIN users u ON u.id = p.farmer_id
@@ -280,7 +285,10 @@ def _cart(connection, buyer_id):
             "name": row["name"],
             "crop": row["crop"],
             "category": row["category"],
+            "grade": row["grade"] or "",
             "farmer": row["farmer_name"],
+            "farmer_contact": row["farmer_email"] if row["is_demo"] else None,
+            "is_demo": bool(row["is_demo"]),
             "price_per_kg": round(row["price_per_kg"], 2),
             "quantity_kg": round(row["quantity_kg"], 3),
             "available_quantity_kg": round(row["available_quantity_kg"], 3),
@@ -364,6 +372,8 @@ def _order_items(connection, farmer_order_id):
             "product_name": row["product_name"],
             "crop": row["crop"],
             "category": row["category"],
+            "grade": row["grade"] or "",
+            "is_demo": bool(row["is_demo"]),
             "location": row["location"],
             "quantity_kg": round(row["quantity_kg"], 3),
             "price_at_purchase": round(row["price_at_purchase"], 2),
@@ -415,9 +425,9 @@ def _buyer_order(connection, row):
 def create_order(buyer_id: int, delivery_address: str, payment_method: str):
     with transaction(immediate=True) as connection:
         cart_rows = connection.execute(
-            """SELECT c.product_id, c.quantity_kg, p.name, p.crop, p.category,
+            """SELECT c.product_id, c.quantity_kg, p.name, p.crop, p.category, p.grade,
                       p.price_per_kg, p.quantity_kg AS stock, p.available,
-                      p.location, p.farmer_id
+                      p.location, p.farmer_id, p.is_demo
                FROM cart_items c JOIN products p ON p.id = c.product_id
                WHERE c.buyer_id = ? ORDER BY p.farmer_id, p.id""",
             (buyer_id,),
@@ -462,11 +472,11 @@ def create_order(buyer_id: int, delivery_address: str, payment_method: str):
             unit_price = round(item["price_per_kg"], 2)
             connection.execute(
                 """INSERT INTO order_items
-                   (farmer_order_id, product_id, product_name, crop, category, location,
-                    quantity_kg, price_at_purchase, line_total)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (farmer_order_id, product_id, product_name, crop, category, grade, is_demo,
+                    location, quantity_kg, price_at_purchase, line_total)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (by_farmer[farmer_id], item["product_id"], item["name"], item["crop"],
-                 item["category"], item["location"], quantity, unit_price,
+                 item["category"], item["grade"] or "", int(bool(item["is_demo"])), item["location"], quantity, unit_price,
                  round(quantity * unit_price, 2)),
             )
         connection.execute("DELETE FROM cart_items WHERE buyer_id = ?", (buyer_id,))

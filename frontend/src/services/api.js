@@ -4,28 +4,42 @@ const DEFAULT_API_BASE = typeof window === 'undefined'
   : `${window.location.protocol}//${window.location.hostname}:8000/api`;
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE).replace(/\/+$/, '');
 let currentUserRequest = null;
+const inFlightRequests = new Map();
+
+const unauthenticatedResult = () => ({ authenticated: false, user: null });
 
 /**
  * Common API request handler
  */
-async function apiRequest(endpoint, options = {}) {
+async function performApiRequest(endpoint, options = {}) {
   let response;
   const multipart = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const method = (options.method || 'GET').toUpperCase();
+  const { timeoutMs = 20000, ...requestOptions } = options;
 
   try {
     response = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
+      ...requestOptions,
       credentials: 'include',
       cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {
         ...(!multipart ? { 'Content-Type': 'application/json' } : {}),
         ...(options.headers || {}),
       },
     });
   } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new Error('The backend took too long to respond. Please try again.');
+    }
     throw new Error(
       'Cannot connect to the backend. Please check whether the FastAPI server is running.'
     );
+  }
+
+  const isSessionProbe = method === 'GET' && endpoint === '/auth/me';
+  if (isSessionProbe && response.status === 401) {
+    return unauthenticatedResult();
   }
 
   let data;
@@ -43,10 +57,8 @@ async function apiRequest(endpoint, options = {}) {
       `API request failed with status ${response.status}`
     );
     error.status = response.status;
-    if (
-      response.status === 401 &&
-      !endpoint.startsWith('/auth/')
-    ) {
+    const protectedRequest = !endpoint.startsWith('/auth/') || (method === 'PATCH' && endpoint === '/auth/me');
+    if (response.status === 401 && protectedRequest) {
       window.dispatchEvent(new Event('agrifair:session-expired'));
     }
     throw error;
@@ -55,16 +67,33 @@ async function apiRequest(endpoint, options = {}) {
   return data;
 }
 
+function apiRequest(endpoint, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  if (method !== 'GET') return performApiRequest(endpoint, options);
+
+  const requestKey = `GET:${endpoint}`;
+  if (inFlightRequests.has(requestKey)) return inFlightRequests.get(requestKey);
+  const request = performApiRequest(endpoint, options)
+    .finally(() => inFlightRequests.delete(requestKey));
+  inFlightRequests.set(requestKey, request);
+  return request;
+}
+
 export async function registerAccount(role, payload) {
   return apiRequest(`/auth/register/${role}`, { method: 'POST', body: JSON.stringify(payload) });
 }
 export async function loginAccount(role, payload) {
   return apiRequest(`/auth/login/${role}`, { method: 'POST', body: JSON.stringify(payload) });
 }
-export async function logoutAccount() { return apiRequest('/auth/logout', { method: 'POST' }); }
+export async function logoutAccount() {
+  return apiRequest('/auth/logout', { method: 'POST' });
+}
 export function getCurrentUser() {
   if (!currentUserRequest) {
-    currentUserRequest = apiRequest('/auth/me').finally(() => {
+    currentUserRequest = apiRequest('/auth/me').then((data) => ({
+      authenticated: Boolean(data?.user),
+      user: data?.user || null,
+    })).finally(() => {
       currentUserRequest = null;
     });
   }
@@ -72,6 +101,41 @@ export function getCurrentUser() {
 }
 export async function getMarketplaceProducts(query = '') {
   return apiRequest(`/products${query ? `?${query}` : ''}`);
+}
+export async function updateProfile(payload) {
+  return apiRequest('/auth/me', { method: 'PATCH', body: JSON.stringify(payload) });
+}
+export async function getHistoricalSummary() { return apiRequest('/historical/summary'); }
+export async function getHistoricalOptions(filters = {}) {
+  const params = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
+  return apiRequest(`/historical/options${params.size ? `?${params}` : ''}`);
+}
+export async function getHistoricalPrices(filters = {}) {
+  const params = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
+  return apiRequest(`/historical/prices${params.size ? `?${params}` : ''}`);
+}
+export async function uploadHistoricalCsv(file, priceUnit, onProgress) {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('price_unit', priceUnit);
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', `${API_BASE}/historical/upload`);
+    request.withCredentials = true;
+    request.timeout = 120000;
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
+    };
+    request.onerror = () => reject(new Error('Cannot connect to the backend. Please check whether the FastAPI server is running.'));
+    request.ontimeout = () => reject(new Error('The upload took too long. Please try again.'));
+    request.onload = () => {
+      let data;
+      try { data = JSON.parse(request.responseText); } catch { reject(new Error('The server returned an invalid response.')); return; }
+      if (request.status < 200 || request.status >= 300) { reject(new Error(data?.detail || `Upload failed with status ${request.status}`)); return; }
+      resolve(data);
+    };
+    request.send(form);
+  });
 }
 export function mediaUrl(path) {
   if (!path) return '';
@@ -144,16 +208,6 @@ export async function checkPriceFairness(payload) {
 }
 
 /**
- * Get historical price prediction
- */
-export async function getHistoricalPrediction(payload) {
-  return apiRequest('/ml/historical-prediction', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-/**
  * Get marketplace products
  */
 export async function getProducts() {
@@ -171,8 +225,7 @@ export async function getMlOptions(
   district = '',
   market = '',
   variety = '',
-  grade = '',
-  historical = false
+  grade = ''
 ) {
   const params = new URLSearchParams();
 
@@ -184,6 +237,6 @@ export async function getMlOptions(
 
   const query = params.toString();
 
-  const endpoint = historical ? '/ml/historical-options' : '/ml/options';
-  return apiRequest(`${endpoint}${query ? `?${query}` : ''}`);
+  const requestKey = `/ml/options${query ? `?${query}` : ''}`;
+  return apiRequest(requestKey, { timeoutMs: 120000 });
 }

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.database import connect
 from app.main import app
+from app.services import ml_price_model
 
 
 @pytest.fixture
@@ -39,9 +40,10 @@ def register_buyer(client, email):
     return response.json()["user"]
 
 
-def product(client, name="Fresh Tomato", quantity=12):
+def product(client, name="Fresh Tomato", quantity=12, crop="Tomato", grade="A - Premium"):
     response = client.post("/api/farmer/products", json={
-        "name": name, "crop": "Tomato", "category": "Vegetables",
+        "name": name, "crop": crop, "category": "Vegetables",
+        "grade": grade,
         "description": "Fresh local produce", "price_per_kg": 26.5,
         "quantity_kg": quantity, "location": "Kolar, Karnataka",
         "market": "Bangarpet APMC",
@@ -144,8 +146,10 @@ def test_listing_cart_checkout_stock_orders_and_status(client):
     register_buyer(client, "buyer@example.test")
     products = client.get("/api/products").json()["products"]
     assert any(item["id"] == listing["id"] for item in products)
+    assert listing["grade"] == "A - Premium"
     assert client.post("/api/cart/items", json={"product_id": listing["id"], "quantity_kg": 8}).status_code == 409
     assert client.post("/api/cart/items", json={"product_id": listing["id"], "quantity_kg": 3}).status_code == 200
+    assert client.get("/api/cart").json()["items"][0]["grade"] == "A - Premium"
     assert client.get("/api/cart").json()["items"][0]["quantity_kg"] == 3
     updated_cart = client.put(f"/api/cart/items/{listing['id']}", json={"quantity_kg": 4})
     assert updated_cart.status_code == 200, updated_cart.text
@@ -159,6 +163,7 @@ def test_listing_cart_checkout_stock_orders_and_status(client):
     assert created["order_code"].startswith("AF-")
     assert created["subtotal"] == pytest.approx(79.5)
     assert created["farmer_orders"][0]["status"] == "Pending"
+    assert created["farmer_orders"][0]["items"][0]["grade"] == "A - Premium"
     client.post("/api/auth/logout")
     sign_in(client, "farmer", "farmer@example.test")
     assert client.get("/api/farmer/products").json()["products"][0]["quantity_kg"] == 4
@@ -174,6 +179,24 @@ def test_listing_cart_checkout_stock_orders_and_status(client):
     client.post("/api/auth/logout")
     register_buyer(client, "otherbuyer@example.test")
     assert client.get(f"/api/orders/{created['order_code']}").status_code == 404
+
+
+def test_marketplace_returns_sample_products_from_live_api(client):
+    register_farmer(client, "marketplace-samples@example.test")
+    created = product(client, "Fresh Tomatoes", crop="Tomato")
+    product(client, "Green Chilli", crop="Green Chilli")
+    product(client, "Fresh Beans", crop="Beans", grade="")
+    response = client.get("/api/products")
+    assert response.status_code == 200
+    listed = {item["name"]: item for item in response.json()["products"]}
+    assert {"Fresh Tomatoes", "Green Chilli", "Fresh Beans"}.issubset(listed)
+    assert created["price_per_kg"] == 26.5
+    assert created["grade"] == "A - Premium"
+    assert listed["Fresh Tomatoes"]["is_demo"] is True
+    fruits = client.get("/api/products", params={"category": "Fruits"}).json()["products"]
+    assert {item["crop"] for item in fruits}.issuperset({"Banana", "Mango"})
+    by_quantity = client.get("/api/products", params={"sort": "quantity_desc"}).json()["products"]
+    assert by_quantity[0]["quantity_kg"] >= by_quantity[-1]["quantity_kg"]
 
 
 def test_farmer_dashboard_summary_category_normalization_and_mandi_insights(client):
@@ -306,7 +329,6 @@ def test_ml_health_and_existing_price_routes_remain_available(client):
     variety_name = varieties[0]
     grades = client.get("/api/ml/options", params={"crop": crop_name, "district": district_name, "market": market_name, "variety": variety_name}).json()["grades"]
     assert grades
-    assert client.get("/api/ml/historical-options", params={"crop": "Brinjal"}).status_code == 200
     payload = {
         "crop": "Tomato", "location": "Kolar", "listed_price": 24,
         "district": "Kolar", "market": "Bangarpet APMC", "variety": "Tomato", "grade": "Local",
@@ -324,12 +346,6 @@ def test_ml_health_and_existing_price_routes_remain_available(client):
         assert client.post("/api/prices/fairness-check", json=payload).json()["status"] == "OVERPRICED"
     unavailable = dict(payload, crop="Yam")
     assert client.post("/api/prices/fairness-check", json=unavailable).status_code == 422
-    history = client.post("/api/ml/historical-prediction", json={
-        "crop": "Tomato", "district": "Kolar", "market": "Bangarpet APMC",
-        "variety": "Tomato", "grade": "Local", "prediction_date": "2026-04-10",
-    })
-    assert history.status_code == 200, history.text
-    assert isinstance(history.json(), dict)
     stale = client.post("/api/prices/fairness-check", json={
         "crop": "Brinjal", "location": "Chikmagalur", "listed_price": 24,
         "district": "Chikmagalur", "market": "Chikkamagalore",
@@ -343,21 +359,28 @@ def test_buyer_and_guest_cannot_access_price_analysis_apis(client):
         "crop": "Tomato", "location": "Kolar", "listed_price": 24,
         "district": "Kolar", "market": "Bangarpet APMC", "variety": "Tomato", "grade": "Local",
     }
-    historical_payload = {
-        "crop": "Tomato", "district": "Kolar", "market": "Bangarpet APMC",
-        "variety": "Tomato", "grade": "Local", "prediction_date": "2026-04-10",
-    }
     assert client.get("/api/ml/options").status_code == 401
-    assert client.get("/api/ml/historical-options").status_code == 401
     assert client.post("/api/prices/fairness-check", json=fairness_payload).status_code == 401
-    assert client.post("/api/ml/historical-prediction", json=historical_payload).status_code == 401
 
     register_buyer(client, "analysisbuyer@example.test")
     assert client.get("/api/ml/options").status_code == 403
-    assert client.get("/api/ml/historical-options").status_code == 403
     assert client.post("/api/prices/fairness-check", json=fairness_payload).status_code == 403
-    assert client.post("/api/ml/historical-prediction", json=historical_payload).status_code == 403
     assert client.post("/api/ml/reload-history").status_code == 403
+
+
+def test_fairness_handles_missing_model_and_keeps_marketplace_available(client, monkeypatch):
+    register_farmer(client, "prediction-model-missing@example.test")
+    def missing_model():
+        raise FileNotFoundError("test model is missing")
+    monkeypatch.setattr(ml_price_model, "load_model", missing_model)
+    response = client.post("/api/prices/fairness-check", json={
+        "crop": "Brinjal", "location": "Kolar", "listed_price": 24,
+        "district": "Kolar", "market": "Bangarpet APMC",
+        "variety": "Brinjal", "grade": "Local",
+    })
+    assert response.status_code == 422, response.text
+    assert "price model is not available" in response.json()["detail"].lower()
+    assert client.get("/api/products").status_code == 200
 
 
 def test_farm_profile_gallery_upload_public_view_and_owner_permissions(client):
@@ -397,8 +420,8 @@ def test_farm_profile_gallery_upload_public_view_and_owner_permissions(client):
     owned_photo_id = owned_photo.json()["id"]
 
     listed_farms = client.get("/api/farms").json()["farms"]
-    assert len(listed_farms) == 1
-    assert listed_farms[0]["cover_image"] == old_cover
+    listed_farm = next(item for item in listed_farms if item["id"] == farm["id"])
+    assert listed_farm["cover_image"] == old_cover
     public_farm = client.get(f"/api/farms/{farm['id']}")
     assert public_farm.status_code == 200
     details = public_farm.json()

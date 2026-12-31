@@ -47,6 +47,7 @@ def init_db() -> None:
                 role TEXT NOT NULL CHECK (role IN ('farmer', 'buyer')),
                 location TEXT,
                 delivery_address TEXT,
+                is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1)),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -65,6 +66,7 @@ def init_db() -> None:
                 name TEXT NOT NULL,
                 crop TEXT NOT NULL,
                 category TEXT NOT NULL,
+                grade TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL DEFAULT '',
                 price_per_kg REAL NOT NULL CHECK (price_per_kg > 0),
                 quantity_kg REAL NOT NULL CHECK (quantity_kg >= 0),
@@ -72,6 +74,7 @@ def init_db() -> None:
                 location TEXT NOT NULL,
                 market TEXT NOT NULL DEFAULT '',
                 available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1)),
+                is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1)),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -147,6 +150,8 @@ def init_db() -> None:
                 product_name TEXT NOT NULL,
                 crop TEXT NOT NULL,
                 category TEXT NOT NULL,
+                grade TEXT NOT NULL DEFAULT '',
+                is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1)),
                 location TEXT NOT NULL,
                 quantity_kg REAL NOT NULL CHECK (quantity_kg > 0),
                 price_at_purchase REAL NOT NULL CHECK (price_at_purchase > 0),
@@ -154,8 +159,53 @@ def init_db() -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_order_items_farmer_order
                 ON order_items(farmer_order_id);
+
+            CREATE TABLE IF NOT EXISTS historical_price_uploads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                state TEXT NOT NULL DEFAULT 'Karnataka',
+                district TEXT NOT NULL,
+                market TEXT NOT NULL,
+                commodity TEXT NOT NULL,
+                variety TEXT NOT NULL DEFAULT 'Unknown',
+                grade TEXT NOT NULL DEFAULT 'Unknown',
+                arrival_date TEXT NOT NULL,
+                modal_price REAL NOT NULL CHECK (modal_price > 0),
+                uploaded_by INTEGER NOT NULL REFERENCES users(id),
+                source_filename TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (state, district, market, commodity, variety, grade, arrival_date, modal_price)
+            );
+            CREATE INDEX IF NOT EXISTS idx_historical_upload_filter
+                ON historical_price_uploads(commodity, district, market, arrival_date);
             """
         )
+
+        # Keep existing local marketplace databases usable when new optional
+        # listing details are added. These additive columns preserve all rows.
+        for table_name in ("products", "order_items"):
+            columns = {
+                row["name"]
+                for row in connection.execute(f"PRAGMA table_info({table_name})")
+            }
+            if "grade" not in columns:
+                connection.execute(
+                    f"ALTER TABLE {table_name} ADD COLUMN grade TEXT NOT NULL DEFAULT ''"
+                )
+
+        for table_name in ("users", "products", "order_items"):
+            columns = {
+                row["name"]
+                for row in connection.execute(f"PRAGMA table_info({table_name})")
+            }
+            if "is_demo" not in columns:
+                connection.execute(
+                    f"ALTER TABLE {table_name} ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0"
+                )
+
+        # Seed only missing demo identities/listings. Existing accounts and
+        # products are never edited, and the stable demo key prevents restart duplicates.
+        from app.services.demo_data import seed_demo_data
+        seed_demo_data(connection)
 
 
 @contextmanager

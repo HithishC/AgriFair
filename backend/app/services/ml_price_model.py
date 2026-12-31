@@ -4,6 +4,7 @@ from functools import lru_cache
 from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 import json
+from threading import Lock
 
 import joblib
 import numpy as np
@@ -89,19 +90,40 @@ def parse_arrival_dates(series):
 # LOAD MODEL AND HISTORICAL DATA
 # --------------------------------------------------
 
-@lru_cache(maxsize=1)
-def load_model():
-    if not MODEL_PATH.exists():
-        raise FileNotFoundError(
-            f"Trained model not found: {MODEL_PATH}"
-        )
+_MODEL_LOAD_LOCK = Lock()
+_MODEL_INSTANCE = None
 
-    return joblib.load(MODEL_PATH)
+
+def load_model():
+    """Load the saved estimator once, on first demand, across request threads."""
+    global _MODEL_INSTANCE
+    if _MODEL_INSTANCE is not None:
+        return _MODEL_INSTANCE
+
+    with _MODEL_LOAD_LOCK:
+        if _MODEL_INSTANCE is not None:
+            return _MODEL_INSTANCE
+        if not MODEL_PATH.exists():
+            raise FileNotFoundError(
+                f"Trained model not found: {MODEL_PATH}"
+            )
+        _MODEL_INSTANCE = joblib.load(MODEL_PATH)
+        return _MODEL_INSTANCE
 
 
 @lru_cache(maxsize=1)
 def get_supported_crops():
-    """Read supported crop categories directly from the saved model encoder."""
+    """Return model-supported crops without unpickling the large model when possible."""
+    # The V2 metrics sidecar is tiny and records per-crop test metrics. Reading
+    # it avoids loading the 389 MB estimator for health checks and dropdowns.
+    crops = load_metrics().get("test_crop_mae", {})
+    if isinstance(crops, dict) and crops:
+        return sorted(
+            {str(crop) for crop in crops if str(crop).strip()},
+            key=str.casefold,
+        )
+
+    # Keep compatibility with older or custom model bundles without metadata.
     model = load_model()
     encoder = model.named_steps["preprocessor"].named_transformers_["categorical"]
     return sorted(
@@ -343,7 +365,12 @@ def get_historical_ml_options(
 
 @lru_cache(maxsize=3)
 def _eligible_live_combinations(as_of_date):
-    """Return exact combinations with fresh, usable observations and predictions."""
+    """Return model-supported exact combinations with recent observations.
+
+    Dropdown discovery must not load and score the large saved estimator. The
+    selected combination is validated and predicted when the farmer submits a
+    price check.
+    """
     history = load_history()
     if history.empty:
         return ()
@@ -355,7 +382,6 @@ def _eligible_live_combinations(as_of_date):
     minimum_date = as_of_date - timedelta(days=MAX_HISTORY_AGE_DAYS)
     supported = {crop.casefold() for crop in get_supported_crops()}
     candidates = []
-    feature_rows = []
 
     for key, group in history.groupby(GROUP_KEYS, sort=False, dropna=True):
         combination = tuple(str(value).strip() for value in key)
@@ -372,39 +398,9 @@ def _eligible_live_combinations(as_of_date):
         ]
         if recent.empty:
             continue
-
-        feature_row, info = build_prediction_features(
-            history=group,
-            crop=combination[0],
-            district=combination[1],
-            market=combination[2],
-            variety=combination[3],
-            grade=combination[4],
-            prediction_date=as_of_date,
-        )
-        if feature_row is None or info is None:
-            continue
-        if info["history_age_days"] > MAX_HISTORY_AGE_DAYS:
-            continue
         candidates.append(combination)
-        feature_rows.append(feature_row)
 
-    if not feature_rows:
-        return ()
-
-    try:
-        predictions = np.asarray(
-            load_model().predict(pd.concat(feature_rows, ignore_index=True)),
-            dtype=float,
-        )
-    except (ValueError, TypeError, RuntimeError):
-        return ()
-
-    return tuple(
-        combination
-        for combination, prediction in zip(candidates, predictions)
-        if np.isfinite(prediction) and prediction > 0
-    )
+    return tuple(candidates)
 
 
 def _match_option(frame, column, requested):
@@ -418,7 +414,7 @@ def _match_option(frame, column, requested):
 
 
 def get_ml_options(crop=None, district=None, market=None, variety=None, grade=None):
-    """Return options only for exact combinations with fresh live predictions."""
+    """Return options for model-supported combinations with fresh observations."""
     as_of_date = today_in_india()
     combinations = _eligible_live_combinations(as_of_date)
     columns = GROUP_KEYS
@@ -621,7 +617,13 @@ def generate_reference_prediction(
             maximum_allowed_age_days=MAX_HISTORY_AGE_DAYS,
         )
 
-    model = load_model()
+    try:
+        model = load_model()
+    except (FileNotFoundError, OSError):
+        return None, unavailable(
+            "model_unavailable",
+            "The price model is not available. Marketplace features remain available; restore the saved model to use price analysis.",
+        )
 
     predicted_source_price = float(
         model.predict(feature_row)[0]
@@ -673,6 +675,49 @@ def generate_reference_prediction(
             "INR/quintal to INR/kg."
         ),
     }
+
+    selection = history[
+        (history["commodity"] == resolved["commodity"])
+        & (history["district"] == resolved["district"])
+        & (history["market"] == resolved["market"])
+        & (history["variety"] == resolved["variety"])
+        & (history["grade"] == resolved["grade"])
+    ].copy()
+    selection["observation_date"] = selection["arrival_date"].dt.date
+    trend_start = prediction_date - timedelta(days=MAX_HISTORY_AGE_DAYS)
+    daily_prices = (
+        selection[
+            (selection["observation_date"] >= trend_start)
+            & (selection["observation_date"] < prediction_date)
+        ]
+        .groupby("observation_date")["modal_price"]
+        .mean()
+        .sort_index()
+    )
+    if len(daily_prices) >= 2:
+        chart_data = []
+        previous_price = None
+        for observation_date, source_price in daily_prices.items():
+            actual_price = float(source_price) / PRICE_DIVISOR
+            chart_data.append({
+                "date": observation_date.isoformat(),
+                "actual_price_per_kg": round(actual_price, 2),
+                "predicted_price_per_kg": None,
+                "actual_change_per_kg": (
+                    round(actual_price - previous_price, 2)
+                    if previous_price is not None else None
+                ),
+                "predicted_change_per_kg": None,
+            })
+            previous_price = actual_price
+        chart_data.append({
+            "date": prediction_date.isoformat(),
+            "actual_price_per_kg": None,
+            "predicted_price_per_kg": round(predicted_price_per_kg, 2),
+            "actual_change_per_kg": None,
+            "predicted_change_per_kg": None,
+        })
+        result["chart_data"] = chart_data
 
     return result, None
 
@@ -753,17 +798,26 @@ def check_ml_fairness(
             "The listed price is more than 10% below the "
             "model-estimated mandi benchmark."
         )
+        recommendation = (
+            "Review the entered price against current local market conditions before listing."
+        )
     elif listed > upper:
         status = "OVERPRICED"
         explanation = (
             "The listed price is more than 10% above the "
             "model-estimated mandi benchmark."
         )
+        recommendation = (
+            "Compare the entered price with nearby buyer offers and the recent mandi reference."
+        )
     else:
         status = "FAIR"
         explanation = (
             "The listed price is within 10% of the "
             "model-estimated mandi benchmark."
+        )
+        recommendation = (
+            "The entered price is within the current model band; confirm local demand before sale."
         )
 
     difference = round(
@@ -784,6 +838,7 @@ def check_ml_fairness(
         "difference_percent": difference,
         "status": status,
         "explanation": explanation,
+        "recommendation": recommendation,
         "data_mode": "LIVE FAIRNESS CHECK",
         "method": (
             "Random Forest V2 using historical lag and rolling "
@@ -932,14 +987,20 @@ def predict_historical_price(
 
     predicted_by_date = {}
     if feature_rows:
-        model = load_model()
-        matrix = pd.DataFrame(feature_rows, columns=FEATURES)
-        values = model.predict(matrix)
-        predicted_by_date = {
-            target_date: float(value) / PRICE_DIVISOR
-            for target_date, value in zip(prediction_dates, values)
-            if np.isfinite(value) and value > 0
-        }
+        try:
+            model = load_model()
+            matrix = pd.DataFrame(feature_rows, columns=FEATURES)
+            values = model.predict(matrix)
+            predicted_by_date = {
+                target_date: float(value) / PRICE_DIVISOR
+                for target_date, value in zip(prediction_dates, values)
+                if np.isfinite(value) and value > 0
+            }
+        except (FileNotFoundError, OSError):
+            return unavailable(
+                "model_unavailable",
+                "The price model is not available. Marketplace features remain available; restore the saved model to use price analysis.",
+            )
 
     chart_data = []
     previous_actual = None

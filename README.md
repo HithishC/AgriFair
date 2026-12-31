@@ -9,7 +9,7 @@ AgriFair combines a farmer marketplace with agricultural price fairness and hist
 - `backend/data/processed/karnataka_vegetable_inference_history.csv`: historical mandi observations used by inference.
 - `backend/models/karnataka_price_model_v2.joblib`: saved Random Forest V2 model artifact.
 - `backend/models/training_metrics_v2.json`: saved validation and 2026 test metrics.
-- Runtime marketplace data is created in `backend/data/agrifair.db`; the database is not a replacement for the existing CSV datasets or model artifacts.
+- Runtime marketplace data and validated historical CSV additions are stored in `backend/data/agrifair.db`; shipped datasets and model artifacts are never rewritten by application uploads.
 
 ## Model and data limitations
 
@@ -17,7 +17,7 @@ Random Forest V2 is experimental. It was trained using observations from 2022 th
 
 Included mandi records come from the Hugging Face dataset `DHIVAKARNAIDUSUNKARI/mandi-india-daily-prices-2001-2026` and a data.gov.in mandi resource (`9ef84268-d588-465a-a308-a864a43d0070`). The prepared local snapshot may be incomplete, delayed, duplicated across reporting sources, or inconsistent in market names and units. The model assumes source prices are INR per quintal and converts to INR/kg by dividing by 100. Wholesale mandi values are not retail prices.
 
-Historical prediction is experimental. The model was fit through 2025, so the API rejects replay dates through 2025-12-31 to avoid using a model trained on future observations for those dates. For later target dates, chart predictions use only observations strictly before each date. Actual values are kept separate from predicted values; the selected date's actual is not a prediction input. Historical replay is not an independently validated backtest, and a prediction may be unavailable when there is not enough prior data.
+The historical prices view displays recorded mandi observations only. Shipped processed data contains 614,957 usable rows across 151 crops and 310 markets, dated 2022-01-01 through 2026-04-20. Uploads append validated, deduplicated rows to SQLite and never replace the shipped history.
 
 ## Run locally
 
@@ -43,7 +43,15 @@ Open `http://127.0.0.1:5173`. The API is at `http://127.0.0.1:8000` and interact
 
 ## Create accounts
 
-There is no seeded or privileged demo account. From the app, select **Sign in**, choose **Create account**, then choose Farmer or Buyer and provide the required details. Registration creates the selected role and signs that user in. The backend enforces role access independently of the navigation. Account passwords are PBKDF2-SHA256 hashes; browser sessions use random, revocable, HttpOnly cookies stored as hashes in SQLite.
+The database initializes three visibly marked DEMO farmer accounts and eight DEMO listings if they are missing. The seed is idempotent and leaves existing accounts and listings unchanged. DEMO login password: `AgriFairDemo!2026`.
+
+| Demo farmer | Email | Location |
+| --- | --- | --- |
+| DEMO · Ravi Kumar | `demo.ravi@agrifair.local` | Kolar, Karnataka |
+| DEMO · Lakshmi Devi | `demo.lakshmi@agrifair.local` | Mysuru, Karnataka |
+| DEMO · Manjunath Gowda | `demo.manjunath@agrifair.local` | Hassan, Karnataka |
+
+For a real account, select **Sign in**, choose **Create account**, then choose Farmer or Buyer and provide the required details. The backend enforces role access independently of the navigation. Account passwords are PBKDF2-SHA256 hashes; browser sessions use random, revocable, HttpOnly cookies stored as hashes in SQLite.
 
 For the first farmer, register through the Farmer account form. The farmer can then create listings in Farmer Dashboard. Register a separate Buyer account to browse those live listings, add produce, and submit a demo Cash on Delivery order. Registration is open to both roles; the application does not currently have administrator approval or email verification.
 
@@ -60,10 +68,12 @@ For the first farmer, register through the Farmer account form. The farmer can t
 | `GET` | `/api/farms/{farm_id}` | Public farm profile, gallery and active listings |
 | `GET` | `/api/media/{filename}` | Public optimized uploaded image |
 | `GET` | `/api/ml/options` | Farmer-only live options based on exact combinations with usable observations no more than 30 days old |
-| `GET` | `/api/ml/historical-options` | Farmer-only cascading options from the full history; no live freshness filter |
 | `POST` | `/api/ml/reload-history` | Farmer-only clear and reload of the in-memory historical data cache |
 | `POST` | `/api/prices/fairness-check` | Farmer-only model reference price, observed mandi context, thresholds, and fairness status; unavailable combinations are rejected |
-| `POST` | `/api/ml/historical-prediction` | Farmer-only experimental past-date prediction and walk-forward chart series |
+| `GET` | `/api/historical/summary` | Usable historical dataset, crop, market, date-range and upload counts |
+| `GET` | `/api/historical/options` | Crop, district and market filters for the historical prices page |
+| `GET` | `/api/historical/prices` | Daily historical mandi modal prices and observed ranges in INR/kg |
+| `POST` | `/api/historical/upload` | Farmer-only validated, append-only CSV import with duplicate counts |
 
 ### Accounts and sessions
 
@@ -101,7 +111,7 @@ For the first farmer, register through the Farmer account form. The farmer can t
 | `GET` | `/api/orders` | Buyer order history |
 | `GET` | `/api/orders/{order_code}` | Read one of the current buyer's orders |
 
-Live fairness choices are derived from exact combinations in the loaded inference dataset. An option is offered only when its latest usable observation is before today's India-local date and no more than 30 days old, and the saved model returns a finite positive prediction for it. A submitted fairness combination is checked against that same eligible set. Historical replay options use the full inference history and retain separate target-date restrictions.
+Live fairness choices are derived from exact combinations in the inference dataset. The existing Random Forest V2 benchmark and backend +/-10% fairness thresholds remain in use. Historical pages show recorded observations and do not plot fabricated or predicted values. CSV imports support explicit INR/quintal or INR/kg input, normalize records to the stored INR/quintal unit, require crop, district, market, date and positive modal price, and skip exact duplicates.
 
 The order flow validates listing prices and quantities on the backend and reduces stock inside a SQLite write transaction. Each multi-farmer checkout has one buyer order and separate farmer order records. Status transitions are Pending → Accepted or Rejected, then Accepted → Processing → Shipped → Delivered. Rejection restores the reserved stock. Checkout currently offers only **Cash on Delivery (demo)**; no payment gateway or card collection is present.
 

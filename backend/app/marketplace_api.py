@@ -111,6 +111,7 @@ class ProductCreate(RequestModel):
     name: str = Field(min_length=2, max_length=100)
     crop: str = Field(min_length=2, max_length=80)
     category: str = Field(min_length=2, max_length=40)
+    grade: str = Field(default="", max_length=100)
     description: str = Field(default="", max_length=2000)
     price_per_kg: float = Field(gt=0, le=100_000_000, allow_inf_nan=False)
     quantity_kg: float = Field(gt=0, le=100_000_000, allow_inf_nan=False)
@@ -137,6 +138,7 @@ class ProductUpdate(RequestModel):
     name: str | None = Field(default=None, min_length=2, max_length=100)
     crop: str | None = Field(default=None, min_length=2, max_length=80)
     category: str | None = Field(default=None, min_length=2, max_length=40)
+    grade: str | None = Field(default=None, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     price_per_kg: float | None = Field(default=None, gt=0, le=100_000_000, allow_inf_nan=False)
     quantity_kg: float | None = Field(default=None, ge=0, le=100_000_000, allow_inf_nan=False)
@@ -323,7 +325,7 @@ def marketplace_products(
     location: str | None = Query(default=None, max_length=180),
     min_price: float | None = Query(default=None, ge=0),
     max_price: float | None = Query(default=None, ge=0),
-    sort: Literal["newest", "oldest", "price_asc", "price_desc"] = "newest",
+    sort: Literal["newest", "oldest", "price_asc", "price_desc", "quantity_desc"] = "newest",
 ):
     products = marketplace.list_products(
         query=q, category=category, location=location,

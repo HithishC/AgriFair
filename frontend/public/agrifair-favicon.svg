@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">AgriFair</title>
+  <rect width="64" height="64" rx="18" fill="#21452e"/>
+  <path d="M32 49V28" fill="none" stroke="#f5f1df" stroke-linecap="round" stroke-width="4"/>
+  <path d="M31 35c-9 0-15-5-15-14 9 0 15 5 15 14Z" fill="#a9c77b"/>
+  <path d="M33 29c0-9 6-15 15-15 0 9-6 15-15 15Z" fill="#e9c45d"/>
+  <path d="M20 49h24" fill="none" stroke="#e9c45d" stroke-linecap="round" stroke-width="4"/>
+</svg>
